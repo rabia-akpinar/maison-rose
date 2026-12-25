@@ -27,9 +27,34 @@ const Fit=(()=>{
  let minX=W,minY=H,maxX=-1,maxY=-1;for(let b=0;b<H;b++)for(let a=0;a<W;a++){let k=(b*W+a)*4;if(d[k+3]>10){minX=Math.min(minX,a);maxX=Math.max(maxX,a);minY=Math.min(minY,b);maxY=Math.max(maxY,b)}}
  ctx.putImageData(img,0,0);if(maxX<minX||maxY<minY)return c;let out=surface(maxX-minX+1,maxY-minY+1);out.getContext('2d').drawImage(c,minX,minY,out.width,out.height,0,0,out.width,out.height);return out
  }
- function bounds(i,im){let row=Math.floor(i.cell/4),edges=i.sheet==='outerwear'?[0,.367,.755,1]:i.sheet==='wardrobe3'||i.sheet==='wardrobe4'?[0,.315,.65,1]:Array.from({length:i.rows+1},(_,r)=>r/i.rows);let x=(i.cell%4)*im.naturalWidth/4,y=edges[row]*im.naturalHeight,w=im.naturalWidth/4,h=(edges[row+1]-edges[row])*im.naturalHeight;return [x+3,y+3,w-6,h-6]}
+ // Measured atlas boundaries. The first wardrobe is NOT divided in thirds.
+ const atlasRows={wardrobe:[0,.296,.623,1],wardrobe2:[0,.333,.667,1],wardrobe3:[0,.314,.638,1],wardrobe4:[0,.315,.650,1],outerwear:[0,.367,.755,1],bustiers:[0,.333,.667,1]};
+ function bounds(i,im){
+  let row=Math.floor(i.cell/4),col=i.cell%4,edges=atlasRows[i.sheet]||Array.from({length:i.rows+1},(_,r)=>r/i.rows);
+  let W=im.naturalWidth||im.width,H=im.naturalHeight||im.height;
+  let x0=Math.round(col*W/4),x1=Math.round((col+1)*W/4),y0=Math.round(edges[row]*H),y1=Math.round(edges[row+1]*H);
+  const pad=i.sheet==='wardrobe'?2:4;
+  return [x0+pad,y0+pad,x1-x0-2*pad,y1-y0-2*pad];
+ }
+ // Catalog uses unaltered source photographs; no stretching, no neighboring
+ // sprite, and no background-removal algorithm touching the product photos.
+ const catalogImages=new Map();
+ function catalogImage(i){
+  if(!catalogImages.has(i.id))catalogImages.set(i.id,load(i.sheet).then(im=>{
+   const [x,y,w,h]=bounds(i,im),c=surface(w,h);
+   const g=c.getContext('2d');g.drawImage(im,x,y,w,h,0,0,w,h);
+   const bg=g.getImageData(1,1,1,1).data;return {src:c.toDataURL('image/webp',.94),bg:'rgb('+bg[0]+','+bg[1]+','+bg[2]+')'};
+  }));
+  return catalogImages.get(i.id);
+ }
+ function refreshPhotos(){
+  for(const el of document.querySelectorAll('[data-product-photo]')){
+   const i=get(Number(el.dataset.productPhoto));if(!i)continue;
+   catalogImage(i).then(({src,bg})=>{if(!el.isConnected)return;el.style.backgroundImage='url("'+src+'")';el.style.backgroundColor=bg;el.dataset.photoReady='yes'}).catch(err=>{el.dataset.photoReady='error';console.error(err)});
+  }
+ }
  const whiteItems=new Set([1,5,11,25,29,40,44,48,67,71,77,82,85,91,95,99,59,100,105,108]);
- function sprite(i){if(i.cat==='shoe')return frontShoe(i.id);if(!sprites.has(i.id))sprites.set(i.id,load(i.sheet).then(im=>extract(im,...bounds(i,im),i.id===59?5:whiteItems.has(i.id)?13:29,['top','bottom','dress','coat','bag','hat'].includes(i.cat))));return sprites.get(i.id)}
+ function sprite(i){if(i.cat==='shoe')return frontShoe(i.id);if(!sprites.has(i.id))sprites.set(i.id,load(i.sheet).then(im=>extract(im,...bounds(i,im),i.id===59?5:i.id===5?16:whiteItems.has(i.id)?13:29,['top','bottom','dress','coat','bag','hat'].includes(i.cat))));return sprites.get(i.id)}
  function removeHairHalo(c,style){
   let g=c.getContext('2d',{willReadFrequently:true}),w=c.width,h=c.height,im=g.getImageData(0,0,w,h),d=im.data;
   for(let k=0;k<d.length;k+=4){
@@ -48,12 +73,12 @@ const Fit=(()=>{
  // Coordinates are measured on the same 360 × 640 scene as the mannequin.
  // Separate body anchors keep clothes and accessories independent of screen size.
  const topFit={
-  0:[180,146,112,100],1:[180,116,161,148],2:[180,115,171,162],
-  3:[180,117,149,133],12:[180,115,163,162],13:[180,130,106,134],
+  0:[180,125,113,121],1:[180,113,169,151],2:[180,115,171,162],
+  3:[180,117,149,133],12:[180,115,163,162],13:[180,120,111,144],
   14:[180,120,158,132],15:[180,115,178,228],
-  40:[180,115,162,151],41:[180,116,161,148],42:[180,115,170,162],
-  43:[180,130,106,134],52:[180,116,161,144],53:[180,115,170,162],
-  54:[180,115,163,148],55:[180,126,119,115],
+  40:[180,113,170,153],41:[180,113,169,151],42:[180,115,170,162],
+  43:[180,120,111,144],52:[180,116,161,144],53:[180,115,170,162],
+  54:[180,115,163,148],55:[180,120,118,121],
   108:[180,132,114,97],109:[180,117,151,115],
   110:[180,120,117,110],111:[180,119,112,111]
  };
@@ -74,10 +99,10 @@ const Fit=(()=>{
   let id=i.id,cat=i.cat;
   if(cat==='top')return topFit[id]||[180,146,112,101];
   if(cat==='bottom'){
-   if(id===19)return [180,229,130,109];
-   if(id===18)return [180,229,133,112];
-   if([4,6,17,45,47,58].includes(id))return [180,229,157,id===58?190:239];
-   return [180,229,144,357];
+   if(id===19)return [180,224,133,119];
+   if(id===18)return [180,224,135,119];
+   if([4,6,17,45,47,58].includes(id))return [180,224,157,id===58?198:244];
+   return [180,225,144,370];
   }
   if(cat==='dress')return dressFit[id]||[180,120,180,480];
   if(cat==='coat')return coatFit[id];
@@ -88,9 +113,9 @@ const Fit=(()=>{
   if(cat==='hat')return [180,id===96?25:id===99?19:29,id===96?100:76,id===99?40:38];
   if(cat==='jewel'){
    if([72,74,76].includes(id))return [180,85,52,23];
-   if(id===78)return [87,306,21,12];
-   if(id===77)return [180,103,52,18];
-   return [180,107,60,31];
+   if(id===78)return [88,316,21,10];
+   if(id===77)return [180,104,52,15];
+   return [180,108,68,id===75?49:41];
   }
   return [180,150,100,100];
  }
@@ -145,15 +170,30 @@ const Fit=(()=>{
  const sleevedTopIds=new Set([1,2,3,12,14,15,40,41,42,52,53,54,109]);
  const sleeveEnd={1:262,2:275,3:180,12:276,14:252,15:253,40:263,41:259,42:275,52:264,53:275,54:266,109:230,80:286,81:280,82:277,83:275,84:285,85:278,86:288,87:290};
  function fittedSleeves(ctx,im,x,y,w,h,id){
-  let rows=profile(im),sw=im.width,sh=im.height,limit=sleeveEnd[id]||278;
-  // A continuous adjustment along the garment; preserve the original seams,
-  // and widen only the shoulders and sleeve area toward the body silhouette.
-  for(let sy=0;sy<sh;sy++){
-   let dy=y+sy*h/sh,dh=h/sh;
-   let amount=clamp((dy-125)/25,0,1)*clamp((limit-dy)/30,0,1);
-   let peak=[3,109].includes(id)?.055:.055;
-   let scale=1+amount*peak;
-   ctx.drawImage(im,0,sy,sw,1,x-w*scale/2,dy,w*scale,dh+.13)
+  const sw=im.width,sh=im.height;
+  const long=[1,2,12,40,41,42,52,53,54,81,82,83,85,109].includes(id);
+  let ext=long?Math.max(0,(id===109?292:307)-(y+h)):0;
+  let wide=surface(sw,Math.ceil((h+ext)*2)),g=wide.getContext('2d');
+  // Stretch sleeves progressively toward the wrist, with a continuous mesh.
+  // The centre panel keeps the original hem height. There are no detached runs.
+  let pivot=clamp((153-y)/h,0,.6),sourcePivot=Math.round(sh*pivot),destPivot=pivot*h*2;
+  for(let sx=0;sx<sw;sx++){
+   let q=Math.abs((sx+.5)/sw-.5)*2;
+   let t=clamp((q-.40)/.48,0,1);t=t*t*(3-2*t);
+   let destHeight=(h+ext*t)*2;
+   if(sourcePivot>0)g.drawImage(im,sx,0,1,sourcePivot,sx,0,1,destPivot+.25);
+   g.drawImage(im,sx,sourcePivot,1,sh-sourcePivot,sx,destPivot,1,destHeight-destPivot);
+  }
+  let cap=Math.floor(sw*.34),centerW=(sw-2*cap)*w/sw,sideW=cap*w/sw;
+  for(let sy=0;sy<wide.height;sy++){
+   let dy=y+sy/2,blend=clamp((dy-165)/100,0,1);
+   if(!long)blend*=clamp((315-dy)/30,0,1);
+   let extra=(long?15:8)*blend,xx=x-centerW/2;
+   // Continuous horizontal mapping: stretch the lateral panels while
+   // preserving the central fabric and maintaining connected edges.
+   ctx.drawImage(wide,0,sy,cap,1,xx-sideW-extra,dy,sideW+extra+.1,.65);
+   ctx.drawImage(wide,cap,sy,sw-2*cap,1,xx,dy,centerW+.1,.65);
+   ctx.drawImage(wide,sw-cap,sy,cap,1,xx+centerW,dy,sideW+extra,.65);
   }
  }
  // A row-wise width correction for narrow gowns, fitted waistlines and hips.
@@ -180,17 +220,26 @@ const Fit=(()=>{
  function fittedBottom(ctx,im,x,y,w,h,id){
   let rows=profile(im),sw=im.width,sh=im.height;
   let isPants=![4,6,17,18,19,45,47,58].includes(id);
+  // Locate the crotch seam and align it vertically, then keep both legs
+  // connected to the same continuously warped image (never separate strips).
+  let crotch=rows.findIndex((r,k)=>k>sh*.10&&k<sh*.55&&r&&r[2].some(t=>t[1]<sw*.52)&&r[2].some(t=>t[0]>sw*.48)&&r[2].every(t=>t[1]<=sw*.51||t[0]>=sw*.49));
+  let split=isPants&&crotch>0?crotch:Math.round(sh*.28),splitY=321;
+  let smoothScale=1;
   for(let sy=0;sy<sh;sy++){
-   let dy=y+sy*h/sh,r=rows[sy];if(!r)continue;
+   let r=rows[sy];if(!r)continue;
+   let dh=h/sh,dy=y+sy*dh;
+   if(isPants&&sy<split){dh=(splitY-y)/split;dy=y+sy*dh}
+   else if(isPants){dh=(y+h-splitY)/(sh-split);dy=splitY+(sy-split)*dh}
    let [a,b]=r,span=(b-a)*w/sw,scale=1;
    if(span>5&&dy<(isPants?410:370)){
-    let desired=interpolate(torsoWidths,dy)+(isPants?2:5);
-    if(dy<250)scale=Math.max(.78,Math.min(1.8,desired/span));
-    else scale=Math.min(1.9,Math.max(1,desired/span));
-    let fadeEnd=isPants?410:370,fadeStart=isPants?390:345;
-    if(dy>fadeStart)scale=1+(scale-1)*(fadeEnd-dy)/(fadeEnd-fadeStart);
+    let desired=interpolate(torsoWidths,dy)+(isPants?5:5);
+    scale=clamp(desired/span,.84,1.8);
+    if(dy>=250)scale=Math.max(1,scale);
+    let fade=clamp(((isPants?410:370)-dy)/35,0,1);scale=1+(scale-1)*fade;
    }
-   ctx.drawImage(im,0,sy,sw,1,x-w*scale/2,dy,w*scale,h/sh+.13);
+   if(sy===0)smoothScale=1;else smoothScale=.75*smoothScale+.25*scale;
+   if(dy<y+8)smoothScale=Math.min(smoothScale,1+(dy-y)*.035);
+   drawRow(ctx,im,sy,dy,dh,sw,x,w,smoothScale,a,b,0);
   }
  }
  function jewellery(ctx,im,id){
@@ -204,8 +253,8 @@ const Fit=(()=>{
    return;
   }
   if(id===73||id===77){
-   let cut=Math.round(sh*(id===73?.40:.36)),w=id===73?62:47,h=id===73?25:14;
-   ctx.drawImage(im,0,cut,sw,sh-cut,180-w/2,id===73?112:106,w,h);return;
+   let cut=Math.round(sh*(id===73?.40:.36)),w=id===73?66:48,h=id===73?29:14;
+   ctx.drawImage(im,0,cut,sw,sh-cut,180-w/2,id===73?115:106,w,h);return;
   }
   const [x,y,w,h]=boundsPart({cat:'jewel',id});if(id===78){ctx.save();ctx.translate(x,y+h/2);ctx.rotate(.35);drawPart(ctx,im,0,-h/2,w,h);ctx.restore();return}drawPart(ctx,im,x,y,w,h)
  }
@@ -246,9 +295,9 @@ const Fit=(()=>{
  }
  function footwear(ctx,im,id){
   const boot=[33,66].includes(id),strap=[32,67].includes(id),loafer=id===34;
-  let w=boot?34:strap?37:loafer?36:34,h=boot?72:strap?43:loafer?33:34;
+  let w=boot?37:strap?39:loafer?38:36,h=boot?78:strap?46:loafer?36:37;
   for(const [cx,dir] of [[129,1],[226,-1]]){
-   ctx.save();ctx.translate(cx,608);ctx.rotate(dir*.16);
+   ctx.save();ctx.translate(cx,611);ctx.rotate(dir*.16);
    if(dir<0)ctx.scale(-1,1);
    ctx.drawImage(im,-w/2,-h,w,h);ctx.restore()
   }
@@ -301,6 +350,6 @@ const Fit=(()=>{
  function adjust(k,v){if(Object.hasOwn(crop,k)){crop[k]=k==='shape'?v:Number(v);refresh()}}
  function markup(d,mode='studio'){return '<div class="fit-stage '+(mode==='runway'?'fit-runway':'')+'"><canvas class="fit-canvas" data-fit="'+(d.id??'draft')+'" data-mode="'+mode+'" width="720" height="1280" role="img" aria-label="Seçilen kıyafetlerin iki boyutlu manken üzerinde önizlemesi"></canvas></div>'}
  function controls(d){let v={...defaults,...d.model};return '<details class="fit-settings" open><summary>Mankenini özelleştir</summary><div class="fit-options">'+Object.entries(looks).map(([k,values])=>'<label>'+({skin:'Ten rengi',hair:'Saç modeli',hairColor:'Saç rengi',makeup:'Makyaj'})[k]+'<select data-model="'+k+'">'+values.map(([id,n])=>'<option value="'+id+'" '+(v[k]===id?'selected':'')+'>'+n+'</option>').join('')+'</select></label>').join('')+'</div></details>'}
- function refresh(){for(let canvas of document.querySelectorAll('canvas[data-fit]')){let d=canvas.dataset.fit==='draft'?state.draft:state.looks.find(l=>l.id===Number(canvas.dataset.fit));if(d)draw(canvas,d,canvas.dataset.mode)}}
+ function refresh(){refreshPhotos();for(let canvas of document.querySelectorAll('canvas[data-fit]')){let d=canvas.dataset.fit==='draft'?state.draft:state.looks.find(l=>l.id===Number(canvas.dataset.fit));if(d)draw(canvas,d,canvas.dataset.mode)}}
  return {defaults,looks,draw,markup,controls,refresh,boundsPart,extract,sprite,portraitControls,upload,removePhoto,adjust};
 })();
